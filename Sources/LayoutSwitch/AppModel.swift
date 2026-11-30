@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var currentSource: InputSource?
     @Published private(set) var status = MonitorStatus.needsPermission
     @Published private(set) var hasPermission = false
+    @Published private(set) var hasExpansionPermission = false
+    @Published private(set) var expansionsRunning = false
     @Published private(set) var isRecording = false
     @Published private(set) var recordingHint = ""
     @Published private(set) var recordingShortcut: Shortcut?
@@ -108,6 +110,9 @@ final class AppModel: ObservableObject {
             self?.reconcileMonitoring()
         }
         let workspace = NSWorkspace.shared.notificationCenter
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { [weak self] in
+            self?.monitor.frontmostApplicationChanged()
+        }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observe(workspace, name) { [weak self] in
                 self?.sessionAvailable = false
@@ -163,6 +168,21 @@ final class AppModel: ObservableObject {
         reconcileMonitoring()
     }
 
+    func saveTextExpansion(_ expansion: TextExpansion) -> SavedSettings.TextExpansionError? {
+        if let error = settings.setTextExpansion(expansion) { return error }
+        persist()
+        monitor.stop()
+        reconcileMonitoring()
+        return nil
+    }
+
+    func removeTextExpansion(id: UUID) {
+        settings.removeTextExpansion(id: id)
+        persist()
+        monitor.stop()
+        reconcileMonitoring()
+    }
+
     func setIncluded(_ id: String, included: Bool) {
         var selection = Set(settings.selectedSourceIDs ?? sources.map(\.id))
         if included { selection.insert(id) } else { selection.remove(id) }
@@ -194,6 +214,8 @@ final class AppModel: ObservableObject {
     }
 
     private func publishInputSources() {
+        if currentSource?.id != inputSources.currentID { monitor.resetTextContext() }
+        monitor.usesKeyboardLayout = inputSources.current?.isInputMethod == false
         guard sources != inputSources.sources || currentSource != inputSources.current else { return }
         if sources != inputSources.sources { sources = inputSources.sources }
         if currentSource != inputSources.current { currentSource = inputSources.current }
@@ -229,6 +251,16 @@ final class AppModel: ObservableObject {
         reconcileMonitoring()
     }
 
+    func requestExpansionPermission() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        reconcileMonitoring()
+    }
+
+    func openAccessibilitySettings() {
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    }
+
     func retryMonitoring() {
         monitor.stop()
         reconcileMonitoring()
@@ -259,6 +291,11 @@ final class AppModel: ObservableObject {
     private func reconcileMonitoring() {
         let permission = CGPreflightListenEventAccess()
         if hasPermission != permission { hasPermission = permission }
+        let expansionPermission = !settings.textExpansions.isEmpty && AXIsProcessTrusted()
+        if hasExpansionPermission != expansionPermission {
+            hasExpansionPermission = expansionPermission
+            monitor.stop()
+        }
         let login = SMAppService.mainApp.status
         if loginStatus != login { loginStatus = login }
         let next: MonitorStatus
@@ -267,9 +304,11 @@ final class AppModel: ObservableObject {
         else if !settings.enabled { next = .paused }
         else if !permission { next = .needsPermission }
         else if IsSecureEventInputEnabled() { next = .secureInput }
-        else if monitor.isRunning || monitor.start(shortcuts: settings.shortcuts) { next = .running }
+        else if monitor.isRunning || monitor.start(shortcuts: settings.shortcuts,
+                expansions: expansionPermission ? settings.textExpansions : []) { next = .running }
         else { next = .failed }
         if next != .running { monitor.stop() }
+        if expansionsRunning != monitor.expansionsRunning { expansionsRunning = monitor.expansionsRunning }
         if status != next { status = next; onChange?() }
         if lastLoggedStatus != next {
             lastLoggedStatus = next

@@ -14,6 +14,7 @@ struct SavedSettingsTests {
         #expect(saved.shortcuts == [alternative])
         #expect(!saved.enabled)
         #expect(saved.selectedSourceIDs == ["en", "ru"])
+        #expect(saved.textExpansions.isEmpty)
     }
 
     @Test func newListTakesPriorityAndPreservesOrder() throws {
@@ -64,10 +65,44 @@ struct SavedSettingsTests {
     }
 
     @Test func resetPreservesOtherSettings() {
-        var saved = SavedSettings(shortcuts: [alternative], enabled: false, selectedSourceIDs: [])
+        let login = TextExpansion(trigger: "lgn", replacement: "my-super-long-login-name-for-a-some-site")
+        var saved = SavedSettings(shortcuts: [alternative], enabled: false, selectedSourceIDs: [], textExpansions: [login])
         saved.restoreDefaultShortcut()
         #expect(saved.shortcuts == [.default])
         #expect(!saved.enabled)
         #expect(saved.selectedSourceIDs == [])
+        #expect(saved.textExpansions == [login])
+    }
+
+    @Test func textExpansionsCanBeAddedEditedRestoredAndRemoved() throws {
+        var saved = SavedSettings()
+        let login = TextExpansion(trigger: "lgn", replacement: "my-super-long-login-name-for-a-some-site")
+        let email = TextExpansion(trigger: "почта", replacement: "hello@example.com")
+        #expect(saved.setTextExpansion(login) == nil)
+        #expect(saved.setTextExpansion(email) == nil)
+        let updated = TextExpansion(id: login.id, trigger: "lg", replacement: " новый логин ")
+        #expect(saved.setTextExpansion(updated) == nil)
+        let data = try JSONEncoder().encode(saved)
+        var restored = try JSONDecoder().decode(SavedSettings.self, from: data)
+        #expect(restored.textExpansions == [updated, email])
+        restored.removeTextExpansion(id: updated.id)
+        restored.removeTextExpansion(id: email.id)
+        #expect(restored.textExpansions.isEmpty)
+        #expect(restored.shortcuts == [.default])
+    }
+
+    @Test func invalidAndConflictingExpansionsLeaveExistingRulesUntouched() {
+        let rule = TextExpansion(trigger: "lgn", replacement: "login")
+        var saved = SavedSettings(textExpansions: [rule])
+        for trigger in ["", "a b"] {
+            #expect(saved.setTextExpansion(TextExpansion(trigger: trigger, replacement: "x")) == .invalidTrigger)
+        }
+        #expect(saved.setTextExpansion(TextExpansion(id: rule.id, trigger: "lgn", replacement: "")) == .emptyReplacement)
+        for trigger in ["lgn", "lg", "lgn2"] {
+            #expect(saved.setTextExpansion(TextExpansion(trigger: trigger, replacement: "x")) == .conflictingTrigger("lgn"))
+        }
+        let uppercase = TextExpansion(trigger: "LGN", replacement: "another login")
+        #expect(saved.setTextExpansion(uppercase) == nil)
+        #expect(saved.textExpansions == [rule, uppercase])
     }
 }

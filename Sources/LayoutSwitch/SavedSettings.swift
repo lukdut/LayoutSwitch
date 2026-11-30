@@ -6,19 +6,28 @@ struct SavedSettings: Codable {
         case invalid, duplicate, missing
     }
 
+    enum TextExpansionError: Error, Equatable {
+        case invalidTrigger, emptyReplacement, conflictingTrigger(String)
+    }
+
     private(set) var shortcuts: [Shortcut]
+    private(set) var textExpansions: [TextExpansion] = []
     var enabled: Bool
     var selectedSourceIDs: [String]?
 
-    init(shortcuts: [Shortcut] = [.default], enabled: Bool = true, selectedSourceIDs: [String]? = nil) {
+    init(shortcuts: [Shortcut] = [.default], enabled: Bool = true, selectedSourceIDs: [String]? = nil,
+         textExpansions: [TextExpansion] = []) {
         let valid = Shortcut.normalized(shortcuts)
         self.shortcuts = valid.isEmpty ? [.default] : valid
         self.enabled = enabled
         self.selectedSourceIDs = selectedSourceIDs
+        for expansion in textExpansions where !self.textExpansions.contains(where: { $0.id == expansion.id }) {
+            _ = setTextExpansion(expansion)
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case shortcut, shortcuts, enabled, selectedSourceIDs
+        case shortcut, shortcuts, enabled, selectedSourceIDs, textExpansions
     }
 
     init(from decoder: Decoder) throws {
@@ -31,7 +40,8 @@ struct SavedSettings: Codable {
         }
         self.init(shortcuts: shortcuts,
                   enabled: try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true,
-                  selectedSourceIDs: try values.decodeIfPresent([String].self, forKey: .selectedSourceIDs))
+                  selectedSourceIDs: try values.decodeIfPresent([String].self, forKey: .selectedSourceIDs),
+                  textExpansions: try values.decodeIfPresent([TextExpansion].self, forKey: .textExpansions) ?? [])
     }
 
     func encode(to encoder: Encoder) throws {
@@ -41,6 +51,7 @@ struct SavedSettings: Codable {
         try values.encode(shortcuts[0], forKey: .shortcut)
         try values.encode(enabled, forKey: .enabled)
         try values.encodeIfPresent(selectedSourceIDs, forKey: .selectedSourceIDs)
+        try values.encode(textExpansions, forKey: .textExpansions)
     }
 
     mutating func setShortcut(_ shortcut: Shortcut, replacing previous: Shortcut? = nil) -> ShortcutError? {
@@ -66,4 +77,22 @@ struct SavedSettings: Codable {
     }
 
     mutating func restoreDefaultShortcut() { shortcuts = [.default] }
+
+    mutating func setTextExpansion(_ expansion: TextExpansion) -> TextExpansionError? {
+        guard TextExpansion.isValidTrigger(expansion.trigger) else { return .invalidTrigger }
+        guard !expansion.replacement.isEmpty else { return .emptyReplacement }
+        if let conflict = textExpansions.first(where: { $0.id != expansion.id && $0.conflicts(with: expansion) }) {
+            return .conflictingTrigger(conflict.trigger)
+        }
+        if let index = textExpansions.firstIndex(where: { $0.id == expansion.id }) {
+            textExpansions[index] = expansion
+        } else {
+            textExpansions.append(expansion)
+        }
+        return nil
+    }
+
+    mutating func removeTextExpansion(id: UUID) {
+        textExpansions.removeAll { $0.id == id }
+    }
 }

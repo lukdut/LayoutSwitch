@@ -1,8 +1,13 @@
 import SwiftUI
 import ServiceManagement
+import ShortcutCore
+
+// Use the property wrapper on Command Line Tools SDKs that ship without SwiftUIMacros.
+private typealias ViewState<Value> = State<Value>
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ViewState private var editingExpansion: TextExpansion?
     private let accent = Color(red: 0.33, green: 0.30, blue: 0.83)
 
     var body: some View {
@@ -25,7 +30,7 @@ struct SettingsView: View {
                 Toggle("Включено", isOn: Binding(get: { model.settings.enabled }, set: model.setEnabled))
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .accessibilityLabel("Переключать раскладку")
+                    .accessibilityLabel("Включить переключение раскладок и текстовые сокращения")
             }
             .padding(24)
             Divider()
@@ -33,7 +38,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if !model.hasPermission { permissionSection }
                     if model.status == .secureInput {
-                        notice("Защищённый ввод", text: "Переключение временно недоступно. Когда защищённый ввод закончится, LayoutSwitch продолжит работу автоматически.", symbol: "lock.shield")
+                        notice("Защищённый ввод", text: "Переключение раскладок и текстовые сокращения возобновятся автоматически, когда macOS завершит защищённый ввод.", symbol: "lock.shield")
                     }
                     if model.status == .failed {
                         GroupBox {
@@ -44,6 +49,7 @@ struct SettingsView: View {
                         }
                     }
                     shortcutSection
+                    textExpansionSection
                     sourcesSection
                     startupSection
                     if let message = model.errorMessage {
@@ -62,7 +68,7 @@ struct SettingsView: View {
             Divider()
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised")
-                Text("Работает локально. Набранный текст не читается и не сохраняется.")
+                Text("Работает локально. История набора не сохраняется.")
                 Spacer()
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Dev")
                     .monospacedDigit()
@@ -71,6 +77,9 @@ struct SettingsView: View {
         }
         .tint(accent)
         .frame(minWidth: 580, minHeight: 590)
+        .sheet(item: $editingExpansion) { expansion in
+            TextExpansionEditor(expansion: expansion, save: model.saveTextExpansion)
+        }
     }
 
     private var permissionSection: some View {
@@ -157,6 +166,51 @@ struct SettingsView: View {
         }
     }
 
+    private var textExpansionSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Наберите сокращение в начале слова. Замена появится сразу после последнего символа. Регистр учитывается.")
+                    .font(.callout).foregroundStyle(.secondary)
+                ForEach(model.settings.textExpansions) { expansion in
+                    HStack(spacing: 10) {
+                        Text(expansion.trigger).font(.body.monospaced()).lineLimit(1)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(expansion.replacement).lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Изменить…") { editingExpansion = expansion }
+                        Button { model.removeTextExpansion(id: expansion.id) } label: {
+                            Image(systemName: "trash")
+                        }
+                        .help("Удалить сокращение")
+                        .accessibilityLabel("Удалить сокращение \(expansion.trigger)")
+                    }
+                    .disabled(model.isRecording)
+                }
+                Button { editingExpansion = TextExpansion(trigger: "", replacement: "") } label: {
+                    Label("Добавить сокращение…", systemImage: "plus")
+                }
+                .disabled(model.isRecording)
+                if !model.settings.textExpansions.isEmpty {
+                    if !model.hasExpansionPermission {
+                        Label("Для подстановки текста разрешите LayoutSwitch управлять компьютером в разделе «Универсальный доступ» настроек конфиденциальности macOS.", systemImage: "hand.raised")
+                            .font(.callout).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Запросить доступ", action: model.requestExpansionPermission)
+                            Button("Открыть настройки macOS", action: model.openAccessibilitySettings)
+                        }
+                    } else if model.status == .running && !model.expansionsRunning {
+                        Label("Не удалось включить текстовые сокращения.", systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(.orange)
+                        Button("Повторить подключение", action: model.retryMonitoring)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        } label: {
+            Label("Текстовые сокращения", systemImage: "text.cursor").font(.headline)
+        }
+    }
+
     private var sourcesSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
@@ -237,5 +291,63 @@ struct SettingsView: View {
             Text(text).font(.callout).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
             .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct TextExpansionEditor: View {
+    let expansion: TextExpansion
+    let save: (TextExpansion) -> SavedSettings.TextExpansionError?
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var trigger: String
+    @ViewState private var replacement: String
+    @ViewState private var error: String?
+
+    init(expansion: TextExpansion, save: @escaping (TextExpansion) -> SavedSettings.TextExpansionError?) {
+        self.expansion = expansion
+        self.save = save
+        _trigger = State(initialValue: expansion.trigger)
+        _replacement = State(initialValue: expansion.replacement)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(expansion.trigger.isEmpty ? "Новое сокращение" : "Изменить сокращение").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Сокращение")
+                TextField("Например, lgn", text: $trigger)
+                    .accessibilityLabel("Сокращение")
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Текст замены")
+                TextField("my-super-long-login-name-for-a-some-site", text: $replacement, axis: .vertical)
+                    .lineLimit(1...6).accessibilityLabel("Текст замены")
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
+            }
+            HStack {
+                Spacer()
+                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Сохранить", action: submit).keyboardShortcut(.defaultAction)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .disableAutocorrection(true)
+        .padding(24)
+        .frame(width: 440)
+    }
+
+    private func submit() {
+        switch save(TextExpansion(id: expansion.id, trigger: trigger, replacement: replacement)) {
+        case .invalidTrigger:
+            error = "Введите сокращение из букв, цифр или знака подчёркивания."
+        case .emptyReplacement:
+            error = "Введите текст замены."
+        case .conflictingTrigger(let other):
+            error = other == trigger ? "Такое сокращение уже есть."
+                : "Уже есть «\(other)». При наборе более короткое сокращение сработает раньше. Выберите другое."
+        case nil:
+            dismiss()
+        }
     }
 }

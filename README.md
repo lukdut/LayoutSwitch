@@ -4,6 +4,8 @@
 
 A small macOS menu bar app that switches keyboard layouts with **Ctrl + Shift** or any of your configured shortcuts. It runs in the background and can be built without the full Xcode app.
 
+Version 1.3.0 adds custom text expansions. For example, you can set `lgn` to expand to `my-super-long-login-name-for-a-some-site` as soon as you type the final letter.
+
 ## Install with Homebrew
 
 With [Homebrew](https://brew.sh/) installed, run:
@@ -28,9 +30,9 @@ brew upgrade --cask lukdut/layoutswitch/layoutswitch
 
 ## Download
 
-Download [LayoutSwitch 1.2.2 for Apple Silicon](https://github.com/lukdut/LayoutSwitch/releases/download/v1.2.2/LayoutSwitch-1.2.2-macos-arm64.zip) from the [release page](https://github.com/lukdut/LayoutSwitch/releases/tag/v1.2.2), extract the archive, and move `LayoutSwitch.app` to `/Applications`. Requires macOS 13 or later. The app interface in version 1.2.2 is in Russian.
+Download the archive, extract it, and move `LayoutSwitch.app` to `/Applications`. Version 1.3.0 requires macOS 13 or later and has a Russian interface. [Download for Apple Silicon](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.0/LayoutSwitch-1.3.0-macos-arm64.zip) · [Release notes](https://github.com/lukdut/LayoutSwitch/releases/tag/v1.3.0)
 
-The prebuilt app is for **Apple Silicon (arm64)**. On an Intel Mac, build from source using the instructions below. The release also includes `SHA256SUMS.txt` to verify the archive:
+The prebuilt app is for **Apple Silicon (arm64)**. On an Intel Mac, build from source using the instructions below. To verify the archive, download the checksum file. [SHA256SUMS.txt](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.0/SHA256SUMS.txt)
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -60,7 +62,15 @@ The finished app is at `dist/LayoutSwitch.app`. For everyday use, move it to `/A
 3. If macOS asks you to quit the app, quit and reopen it. Use **Retry connection** (`Повторить подключение`) if needed.
 4. Make sure at least two input sources are selected. Press **Ctrl + Shift** and release either key in a regular text field.
 
-The user grants permission in System Settings. The app listens passively and does not request Accessibility access.
+Layout switching needs only Input Monitoring. To set up automatic text replacement, grant the additional permission described below.
+
+### Text expansion
+
+1. In **Settings → Text expansions** (`Настройки → Текстовые сокращения`), click **Add expansion…** (`Добавить сокращение…`). Enter `lgn` and `my-super-long-login-name-for-a-some-site`, then click **Save** (`Сохранить`).
+2. In that section, click **Request access** (`Запросить доступ`) and enable **LayoutSwitch** under **System Settings → Privacy & Security → Accessibility**.
+3. In a new TextEdit document, type `lgn`. The full login appears on the final `n`, without a trailing space. Change a rule with **Edit…** (`Изменить…`) or remove it with the trash button.
+
+Triggers match at the start of a word and are case-sensitive. Use letters, digits, and underscores. Give each rule a unique trigger. If you already use `lgn`, a trigger such as `lgn2` would fire `lgn` too early, so the editor flags the conflict. Substitution requires an editable field that supports macOS Accessibility text selection. Secure Input, input methods using IME, and LayoutSwitch’s own window are excluded.
 
 ### Input Monitoring after an update
 
@@ -76,10 +86,10 @@ The ad hoc signature changes when the app is rebuilt. macOS may require permissi
 - **Multiple shortcuts.** Click **Add shortcut…** (`Добавить сочетание…`), hold your shortcut, and release all keys. Every shortcut cycles through the same selected sources. Use **Edit…** (`Изменить…`) or the trash button for individual entries. Duplicate shortcuts are rejected; at least one shortcut must remain. **Keep only Ctrl + Shift** (`Оставить только Ctrl + Shift`) resets the list. Use two to four modifiers from Ctrl, Shift, Option, and Command, or one to four modifiers with one regular key. Esc cancels recording. Moving focus away from the window also cancels it.
 - **Either side of the keyboard.** Left and right Ctrl/Shift/Option/Command keys are equivalent and can be mixed.
 - **Input source selection.** Cycle through checked input sources. The numbers on the right show their order. **All layouts** (`Все раскладки`) also includes new sources added in macOS automatically.
-- **Pause.** Use the menu bar menu or the switch in settings. The manual **Next layout** (`Следующая раскладка`) command remains available while paused.
+- **Pause.** Use the menu bar menu or the switch in settings to pause both layout shortcuts and text expansions. The manual **Next layout** (`Следующая раскладка`) command remains available while paused.
 - **Launch at login.** Enable **Launch at macOS login** (`Запускать при входе в macOS`) separately. The app reads its actual status from the system and offers to open system approval settings when needed.
 - **Current layout.** Shown in the menu bar and updated when you switch input sources through macOS.
-- **Saved settings.** The shortcut list, selected sources, and pause state are stored in the app's UserDefaults (`local.masos.LayoutSwitch`). An existing shortcut is automatically loaded as the first entry when upgrading.
+- **Saved settings.** Keyboard shortcuts, text triggers and their replacements, selected sources, and the pause state are stored in the app's UserDefaults (`local.masos.LayoutSwitch`). Settings from version 1.2.2 carry over with an empty text expansion list.
 
 ## Shortcut behavior
 
@@ -103,7 +113,7 @@ During fast typing, printable keys, Space, and Backspace pressed without modifie
 
 To switch again, complete the chord again and release any of its keys. After a successful switch, if only Shift remains held, you can type a capital letter and use the shortcut again without releasing Shift. This applies once the shortcut's regular key, if any, is released; Shift + key shortcuts still treat Shift as the start of the gesture. New unrelated keys pressed while Ctrl, Option, or Command remains held, and mouse actions during a gesture, still cancel switching.
 
-After a cancelled gesture, release all modifiers, the shortcut's own and conflicting keys, and mouse buttons before trying again. Keys from preceding typing may remain held. Keyboard events are not suppressed globally. If you configure a shortcut with a regular key, the active app also receives it, so choose an unused combination. Letters shown during recording refer to **physical English keyboard positions**, regardless of the current input language.
+After a cancelled gesture, release all modifiers, the shortcut's own and conflicting keys, and mouse buttons before trying again. Keys from preceding typing may remain held. If you configure a layout shortcut with a regular key, the active app also receives it, so choose an unused combination. Letters shown during recording refer to **physical English keyboard positions**, regardless of the current input language.
 
 Caps Lock and Fn cannot be assigned as shortcuts. An already enabled Caps Lock does not interfere; pressing Caps Lock before releasing a shortcut key cancels switching. F1–F16 can be recorded when the keyboard sends regular function keys without holding Fn. Media keys are not supported.
 
@@ -112,13 +122,13 @@ Caps Lock and Fn cannot be assigned as shortcuts. An already enabled Caps Lock d
 - **Secure Input.** Monitoring may be unavailable during protected input, such as Terminal's Secure Keyboard Entry. The app displays this state and resumes when it ends. Keep the standard macOS input source shortcut as a fallback.
 - **Complex input methods.** The app selects enabled, selectable sources, including IME modes. Finish composing Chinese or Japanese characters before switching: handling of unfinished composition depends on the input method and macOS version. This version has no special composition handling.
 - **System shortcut conflicts.** A shortcut reserved by macOS may perform a system action or never reach the app. Choose another combination when recording.
-- **Local signing.** The build script uses an ad hoc signature by default. For more stable trust across rebuilds, use `CODESIGN_IDENTITY="your certificate name" ./scripts/build.sh`. Rebuilding, moving the app, or changing its signature may require granting permission again. The script does not automatically perform Developer ID signing or notarization. The downloadable 1.2.2 archive also uses an ad hoc signature.
+- **Local signing.** The app in the 1.3.0 archive uses an ad hoc signature, which is also the build script’s default. For more stable trust across rebuilds, use `CODESIGN_IDENTITY="your certificate name" ./scripts/build.sh`. Rebuilding, moving the app, or changing its signature may require granting permission again. The script does not automatically perform Developer ID signing or notarization.
 - **One running copy.** A second process with the same bundle ID exits so that one gesture does not switch layouts twice.
 
 ## Development and verification
 
 ```sh
-# Test shortcut recognition, recording, and input source cycling
+# Test shortcut recognition, text expansion, settings, recording, and input source cycling
 ./scripts/swift.sh test
 
 # Debug build
@@ -170,13 +180,15 @@ scripts/                  build scripts and AppKit icon generation
 dist/LayoutSwitch.app     build output (not tracked in Git)
 ```
 
-`CGEventTap` with `.listenOnly` receives modifier flags, key codes, and mouse actions on the main run loop. Shortcut state is separate from AppKit and TIS. Input source selection runs outside the event callback in the run loop's common modes, which also run while the menu is open. An unfinished gesture is reset when the tap is disabled, the Mac sleeps, the session changes, or Secure Input is detected.
+Layout shortcuts use modifier flags, key codes, and mouse actions on the main run loop. With layout shortcuts alone, the event tap is passive (`.listenOnly`). Configuring text expansions and granting Accessibility enables an active tap. On a match, LayoutSwitch uses Accessibility to verify the trigger prefix immediately before the cursor and select it, then sends the replacement as Unicode keyboard input. The clipboard is preserved.
+
+Shortcut state is separate from AppKit and TIS. Input source selection runs outside the event callback in the run loop's common modes, which also run while the menu is open. An unfinished gesture is reset when the tap is disabled, the Mac sleeps, the session changes, or Secure Input is detected.
 
 `TISSelectInputSource` selects an input source directly. The source list and system handles are cached and refreshed when enabled sources change, the app becomes active, the Mac wakes, or the user requests a refresh. Normal switching reads the current source and checks selected sources' availability without rebuilding the list. An insufficient list, an unavailable source, or a selection error refreshes the cache. Selection notifications update only the current source; an unknown source triggers a list refresh. If fewer than two checked sources are available, the app does not substitute unchecked sources.
 
 Permission is checked with [CGPreflightListenEventAccess](https://developer.apple.com/documentation/coregraphics/cgpreflightlisteneventaccess()) and requested with [CGRequestListenEventAccess](https://developer.apple.com/documentation/coregraphics/cgrequestlisteneventaccess()). Launch at login uses [SMAppService.mainApp](https://developer.apple.com/documentation/servicemanagement/smappservice/mainapp) and [register()](https://developer.apple.com/documentation/servicemanagement/smappservice/register()). TIS documentation is also available in `TextInputSources.h` in the local macOS SDK.
 
-The app does not extract typed text from keyboard events or send data over the network. Diagnostic entries contain only configured shortcut outcomes, cancellation reasons, system error codes, and durations. Typed text and key codes are not logged; held key codes and modifier state are kept in memory during a gesture.
+Text expansion compares typed characters with the configured triggers in memory. Only rules saved in settings persist. The app keeps no typing history and sends no data over the network. Diagnostic entries omit typed text, triggers, and replacement values.
 
 ### Manual checks
 
@@ -193,6 +205,10 @@ The app does not extract typed text from keyboard events or send data over the n
 11. Switch with Ctrl + Shift, release Ctrl but keep Shift held, type and release a letter, then press and release Ctrl again: both shortcuts should switch layouts. Repeat with Alt + Shift. Also hold a letter from preceding typing, cancel a shortcut with an arrow key, release the arrow and all modifiers, then retry the shortcut while still holding the preceding letter: the new attempt should work.
 12. Hold Delete (⌫) until it repeats, press Ctrl, then Shift, and release either shortcut key: expect one switch even if Delete is still repeating. Repeat with Alt + Shift. Pressing Ctrl or Alt first and only then starting Delete must still prevent switching.
 
+13. Set up the `lgn` example above, copy some text, and expand the trigger in TextEdit. Check the full replacement and paste the earlier clipboard contents. Type `xlgn` and `LGN` to check the word boundary and case. Pause and type `lgn` again to check that it stays literal.
+14. Edit the replacement, restart LayoutSwitch, and try the trigger again. Delete the rule and confirm that typing `lgn` leaves it as typed. Verify layout switching with the text expansion list empty and with Accessibility disabled.
+15. With the `lgn` rule saved, open Codex and type it in the empty message field. Check that the full login appears without submitting the message. Repeat after switching from IDEA back to Codex.
+
 Automated tests cover logic without generating global events. Permissions, hardware event delivery, IME behavior, and login need to be verified on the Mac where the app will run.
 
 ## Uninstall
@@ -207,4 +223,4 @@ This keeps your preferences. To remove preferences too, use `brew uninstall --ca
 
 For a manual installation:
 
-Disable launch at login in the app's settings, choose **Quit LayoutSwitch** (`Завершить LayoutSwitch`), and delete the `.app`. If needed, remove LayoutSwitch from the Input Monitoring list in System Settings.
+Disable launch at login in the app's settings, choose **Quit LayoutSwitch** (`Завершить LayoutSwitch`), and delete the `.app`. If needed, remove LayoutSwitch from the Input Monitoring and Accessibility lists in System Settings.

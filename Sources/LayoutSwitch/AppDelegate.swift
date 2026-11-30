@@ -126,6 +126,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         addItem("Завершить LayoutSwitch", action: #selector(quit), key: "q", to: appMenu)
         appItem.submenu = appMenu
         main.addItem(appItem)
+        let editMenu = NSMenu(title: "Правка")
+        for (title, selector, key) in [
+            ("Вырезать", #selector(NSText.cut(_:)), "x"),
+            ("Скопировать", #selector(NSText.copy(_:)), "c"),
+            ("Вставить", #selector(NSText.paste(_:)), "v"),
+            ("Выбрать всё", #selector(NSText.selectAll(_:)), "a"),
+        ] {
+            editMenu.addItem(withTitle: title, action: selector, keyEquivalent: key)
+        }
+        let editItem = NSMenuItem()
+        editItem.submenu = editMenu
+        main.addItem(editItem)
         NSApp.mainMenu = main
     }
 }

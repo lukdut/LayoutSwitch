@@ -14,8 +14,7 @@ extension Modifiers {
     }
 }
 
-/// The tap and every callback run on the main run loop. The callback only
-/// handles key codes/flags; it never asks for characters or retains events.
+/// The tap and every callback run on the main run loop.
 @MainActor
 final class KeyboardMonitor {
     static let modifierCodes: Set<UInt16> = [54, 55, 56, 58, 59, 60, 61, 62]
@@ -24,13 +23,16 @@ final class KeyboardMonitor {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var recognizer = ShortcutGroupRecognizer(shortcuts: [.default])
+    private var expansionInput: TextExpansionInput?
+    var expansionsRunning: Bool { isRunning && expansionInput != nil }
+    var usesKeyboardLayout = false
     private var functionDown = false
     private var generation = 0
     var onTrigger: (() -> LayoutSwitchTimings?)?
     var onInterruption: (() -> Void)?
     var isRunning: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
-    func start(shortcuts: [Shortcut]) -> Bool {
+    func start(shortcuts: [Shortcut], expansions: [TextExpansion]) -> Bool {
         stop()
         guard !Shortcut.normalized(shortcuts).isEmpty else { return false }
         guard CGPreflightListenEventAccess(), !IsSecureEventInputEnabled() else { return false }
@@ -42,27 +44,35 @@ final class KeyboardMonitor {
             .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let newTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-            eventsOfInterest: mask,
-            callback: { _, type, event, context in
-                guard let context else { return Unmanaged.passUnretained(event) }
-                MainActor.assumeIsolated {
-                    let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(context).takeUnretainedValue()
-                    monitor.receive(type: type, event: event)
-                }
-                return Unmanaged.passUnretained(event)
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
+        func createTap(active: Bool) -> CFMachPort? {
+            CGEvent.tapCreate(
+                tap: active ? .cgAnnotatedSessionEventTap : .cgSessionEventTap, place: .headInsertEventTap,
+                options: active ? .defaultTap : .listenOnly, eventsOfInterest: mask,
+                callback: { proxy, type, event, context in
+                    guard let context else { return Unmanaged.passUnretained(event) }
+                    let suppress = MainActor.assumeIsolated {
+                        let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(context).takeUnretainedValue()
+                        return monitor.receive(proxy: proxy, type: type, event: event)
+                    }
+                    return suppress ? nil : Unmanaged.passUnretained(event)
+                },
+                userInfo: Unmanaged.passUnretained(self).toOpaque()
+            )
+        }
+        let activeTap = expansions.isEmpty ? nil : createTap(active: true)
+        guard let newTap = activeTap ?? createTap(active: false) else { return false }
         guard let newSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, newTap, 0) else {
             CFMachPortInvalidate(newTap)
             return false
         }
         tap = newTap
         source = newSource
+        if activeTap != nil {
+            expansionInput = TextExpansionInput(expansions: expansions, shortcuts: shortcuts)
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), newSource, .commonModes)
         CGEvent.tapEnable(tap: newTap, enable: true)
+        frontmostApplicationChanged()
         return true
     }
 
@@ -75,11 +85,25 @@ final class KeyboardMonitor {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         source = nil
         tap = nil
+        expansionInput = nil
         recognizer.reset()
+    }
+
+    func resetTextContext() { expansionInput?.reset() }
+
+    func frontmostApplicationChanged() {
+        resetTextContext()
+        guard expansionsRunning,
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return }
+        // Let the web accessibility tree initialize before a trigger is typed.
+        // This notification and monitor startup both run outside the event tap.
+        ExpansionTextTarget.prepareApplication(pid)
     }
 
     private func resetGesture() {
         generation += 1
+        resetTextContext()
         let flags = CGEventSource.flagsState(.combinedSessionState)
         functionDown = flags.contains(.maskSecondaryFn)
         let keys = Set((UInt16(0)...127).filter {
@@ -93,18 +117,18 @@ final class KeyboardMonitor {
                          keysDown: keys, buttonsDown: buttons)
     }
 
-    private func receive(type: CGEventType, event: CGEvent) {
+    private func receive(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let reason = type == .tapDisabledByTimeout ? "timeout" : "userInput"
             Self.latencyLog.notice("Keyboard tap interrupted: \(reason, privacy: .public)")
             resetGesture()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             onInterruption?()
-            return
+            return false
         }
         // Check every event as well as the periodic health check. Discard any
         // unfinished gesture whenever secure input is detected.
-        guard !IsSecureEventInputEnabled() else { resetGesture(); return }
+        guard !IsSecureEventInputEnabled() else { resetGesture(); return false }
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         let kind: ShortcutEvent.Kind
         switch type {
@@ -128,6 +152,7 @@ final class KeyboardMonitor {
             Self.shortcutLog.notice("Shortcut cancelled: \(reason.rawValue, privacy: .public)")
         }
         if triggered {
+            resetTextContext()
             Self.shortcutLog.notice("Shortcut recognized")
             // Input source selection can involve IPC. Keep it outside the tap.
             // Common modes also run while our menu or a modal loop is active.
@@ -172,6 +197,19 @@ final class KeyboardMonitor {
                     }
                 }
             }
+        }
+        guard let expansionInput, usesKeyboardLayout else { return false }
+        let pid = pid_t(clamping: event.getIntegerValueField(.eventTargetUnixProcessID))
+        return expansionInput.handle(type: type, event: event, pid: pid) { expansion in
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  AXIsProcessTrusted(),
+                  let events = ExpansionKeystrokes.make(for: expansion.replacement, copying: event),
+                  !IsSecureEventInputEnabled(),
+                  ExpansionTextTarget.selectPrefix(of: expansion, in: pid) else { return false }
+            // Posting through this proxy keeps the replacement ahead of subsequent
+            // typing and downstream of our tap, so it cannot trigger another rule.
+            for keyEvent in events { keyEvent.tapPostEvent(proxy) }
+            return true
         }
     }
 }
