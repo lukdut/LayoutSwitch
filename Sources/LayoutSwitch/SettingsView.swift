@@ -37,8 +37,8 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if !model.hasPermission { permissionSection }
-                    if model.status == .secureInput {
-                        notice("Защищённый ввод", text: "Переключение раскладок и текстовые сокращения возобновятся автоматически, когда macOS завершит защищённый ввод.", symbol: "lock.shield")
+                    if model.secureInputActive {
+                        notice(model.secureInputTitle, text: "Пока действует защищённый ввод, macOS блокирует сочетания LayoutSwitch. Используйте системное сочетание смены раскладки (по умолчанию Ctrl + Пробел) или выберите раскладку в меню LayoutSwitch.", symbol: "lock.shield")
                     }
                     if model.status == .failed {
                         GroupBox {
@@ -214,9 +214,6 @@ struct SettingsView: View {
     private var sourcesSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                if model.sources.isEmpty {
-                    Text("Добавьте раскладки в настройках клавиатуры macOS.").foregroundStyle(.secondary)
-                }
                 ForEach(model.sources) { source in
                     HStack(spacing: 10) {
                         Toggle(isOn: Binding(
@@ -240,8 +237,11 @@ struct SettingsView: View {
                         }
                     }
                 }
-                if !model.canSwitch {
-                    Label("Выберите хотя бы две раскладки.", systemImage: "exclamationmark.circle")
+                if model.sources.count < 2 {
+                    Label("Чтобы добавить раскладку, откройте настройки клавиатуры macOS. В разделе «Ввод текста» нажмите «Изменить…», затем «+» и выберите нужную раскладку.", systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else if !model.canSwitch {
+                    Label("Для переключения по сочетанию клавиш отметьте хотя бы две раскладки.", systemImage: "exclamationmark.circle")
                         .font(.callout).foregroundStyle(.orange)
                 }
                 if model.unavailableSourceCount > 0 {

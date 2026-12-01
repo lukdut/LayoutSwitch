@@ -28,16 +28,19 @@ final class KeyboardMonitor {
     var usesKeyboardLayout = false
     private var functionDown = false
     private var generation = 0
+    private var interruptionPending = false
     var onTrigger: (() -> LayoutSwitchTimings?)?
     var onInterruption: (() -> Void)?
-    var isRunning: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    var isRunning: Bool {
+        guard let tap, let source else { return false }
+        return CFMachPortIsValid(tap) && CFRunLoopSourceIsValid(source) && CGEvent.tapIsEnabled(tap: tap)
+    }
 
     func start(shortcuts: [Shortcut], expansions: [TextExpansion]) -> Bool {
         stop()
         guard !Shortcut.normalized(shortcuts).isEmpty else { return false }
         guard CGPreflightListenEventAccess(), !IsSecureEventInputEnabled() else { return false }
         recognizer = ShortcutGroupRecognizer(shortcuts: shortcuts)
-        resetGesture()
         let types: [CGEventType] = [
             .flagsChanged, .keyDown, .keyUp, .leftMouseDown, .leftMouseUp,
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
@@ -72,12 +75,18 @@ final class KeyboardMonitor {
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), newSource, .commonModes)
         CGEvent.tapEnable(tap: newTap, enable: true)
+        guard isRunning, !IsSecureEventInputEnabled() else {
+            stop()
+            return false
+        }
+        resetGesture()
         frontmostApplicationChanged()
-        return true
+        return isRunning
     }
 
     func stop() {
         generation += 1
+        interruptionPending = false
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -89,11 +98,35 @@ final class KeyboardMonitor {
         recognizer.reset()
     }
 
+    // Drop queued switches and the old tap immediately. The callback must return
+    // before we ask the model to check permissions and potentially create a tap.
+    func interrupt() {
+        guard !interruptionPending else { return }
+        stop()
+        interruptionPending = true
+        let interruptedGeneration = generation
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == interruptedGeneration else { return }
+                self.interruptionPending = false
+                self.onInterruption?()
+            }
+        }
+    }
+
+    private func acceptsUnprotectedInput() -> Bool {
+        if IsSecureEventInputEnabled() {
+            interrupt()
+            return false
+        }
+        return true
+    }
+
     func resetTextContext() { expansionInput?.reset() }
 
     func frontmostApplicationChanged() {
         resetTextContext()
-        guard expansionsRunning,
+        guard expansionsRunning, acceptsUnprotectedInput(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               pid != ProcessInfo.processInfo.processIdentifier else { return }
         // Let the web accessibility tree initialize before a trigger is typed.
@@ -121,14 +154,10 @@ final class KeyboardMonitor {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let reason = type == .tapDisabledByTimeout ? "timeout" : "userInput"
             Self.latencyLog.notice("Keyboard tap interrupted: \(reason, privacy: .public)")
-            resetGesture()
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            onInterruption?()
+            interrupt()
             return false
         }
-        // Check every event as well as the periodic health check. Discard any
-        // unfinished gesture whenever secure input is detected.
-        guard !IsSecureEventInputEnabled() else { resetGesture(); return false }
+        guard tap != nil, acceptsUnprotectedInput() else { return false }
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         let kind: ShortcutEvent.Kind
         switch type {
@@ -171,7 +200,7 @@ final class KeyboardMonitor {
                         Self.shortcutLog.notice("Queued switch cancelled: monitoring stopped")
                         return
                     }
-                    guard !IsSecureEventInputEnabled() else {
+                    guard self.acceptsUnprotectedInput() else {
                         Self.shortcutLog.notice("Queued switch cancelled: secure input")
                         return
                     }
@@ -204,8 +233,9 @@ final class KeyboardMonitor {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                   AXIsProcessTrusted(),
                   let events = ExpansionKeystrokes.make(for: expansion.replacement, copying: event),
-                  !IsSecureEventInputEnabled(),
-                  ExpansionTextTarget.selectPrefix(of: expansion, in: pid) else { return false }
+                  acceptsUnprotectedInput(),
+                  ExpansionTextTarget.selectPrefix(of: expansion, in: pid),
+                  acceptsUnprotectedInput() else { return false }
             // Posting through this proxy keeps the replacement ahead of subsequent
             // typing and downstream of our tap, so it cannot trigger another rule.
             for keyEvent in events { keyEvent.tapPostEvent(proxy) }

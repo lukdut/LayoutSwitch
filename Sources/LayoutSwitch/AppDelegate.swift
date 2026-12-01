@@ -7,6 +7,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var statusSymbol: String?
+    private weak var monitoringMenuItem: NSMenuItem?
+    private weak var secureInputMenuItem: NSMenuItem?
+    private weak var systemShortcutMenuItem: NSMenuItem?
+    private var shortcutMenuItems: [NSMenuItem] = []
+    private var sourceMenuItems: [String: NSMenuItem] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A second copy would receive the same gesture and switch twice.
@@ -44,17 +49,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        sourceMenuItems.removeAll()
         menu.removeAllItems()
-        addItem(model.status.title, to: menu)
-        addItem("Раскладка: \(model.currentSource?.name ?? "не определена")", to: menu)
-        for shortcut in model.settings.shortcuts {
-            addItem("Сочетание: \(shortcut.displayName)", to: menu)
+        model.reconcileMonitoring()
+        model.refreshSources()
+        for source in model.sources {
+            let item = addItem(source.name, action: #selector(selectLayout(_:)), to: menu)
+            sourceMenuItems[source.id] = item
+            item.representedObject = source.id
+            item.state = source.id == model.currentSource?.id ? .on : .off
+            item.isEnabled = !model.isRecording
         }
-        if !model.canSwitch { addItem("Выберите хотя бы две раскладки", to: menu) }
-        if let error = model.errorMessage { addItem(error, to: menu) }
+        addItem("Добавить раскладку в macOS…", action: #selector(openKeyboardSettings), to: menu)
         menu.addItem(.separator())
         let next = addItem("Следующая раскладка", action: #selector(switchLayout), to: menu)
-        next.isEnabled = model.canSwitch && !model.isRecording && model.status != .secureInput
+        next.isEnabled = model.canSwitch && !model.isRecording
+        if !model.canSwitch && model.sources.count >= 2 {
+            addItem("Для переключения по кругу отметьте две раскладки в настройках", to: menu)
+        }
+        menu.addItem(.separator())
+        monitoringMenuItem = addItem(model.status.title, to: menu)
+        secureInputMenuItem = addItem(model.secureInputTitle, to: menu)
+        systemShortcutMenuItem = addItem("Смена раскладки в macOS — по умолчанию Ctrl + Пробел", to: menu)
+        shortcutMenuItems = model.settings.shortcuts.map { addItem("Сочетание: \($0.displayName)", to: menu) }
+        updateMonitoringMenuItems()
+        if let error = model.errorMessage { addItem(error, to: menu) }
         addItem(model.settings.enabled ? "Приостановить" : "Возобновить", action: #selector(toggleEnabled), to: menu)
         menu.addItem(.separator())
         addItem("Настройки…", action: #selector(showSettings), key: ",", to: menu)
@@ -86,10 +105,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func toggleEnabled() { model.setEnabled(!model.settings.enabled) }
     @objc private func switchLayout() { model.switchLayout() }
+    @objc private func selectLayout(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        model.switchLayout(to: id)
+    }
+    @objc private func openKeyboardSettings() { model.openKeyboardSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    private func updateMonitoringMenuItems() {
+        monitoringMenuItem?.title = model.status.title
+        monitoringMenuItem?.isHidden = model.status == .secureInput
+        secureInputMenuItem?.title = model.secureInputTitle
+        secureInputMenuItem?.isHidden = !model.secureInputActive
+        systemShortcutMenuItem?.isHidden = !model.secureInputActive
+        for item in shortcutMenuItems { item.isHidden = model.secureInputActive }
+    }
 
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
+        // The menu can remain open through a Secure Input transition or a shortcut switch.
+        // Update the existing items so the highlighted command stays in place.
+        updateMonitoringMenuItems()
+        for (sourceID, item) in sourceMenuItems {
+            let state: NSControl.StateValue = sourceID == model.currentSource?.id ? .on : .off
+            if item.state != state { item.state = state }
+        }
         let symbol: String
         switch model.status {
         case .running: symbol = "keyboard"
@@ -104,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         let title = " \(model.currentSource?.badge ?? "—")"
         if button.title != title { button.title = title }
-        let toolTip = "LayoutSwitch · \(model.status.title) · \(model.shortcutSummary)"
+        let toolTip = model.secureInputActive ? "LayoutSwitch · \(model.secureInputTitle)"
+            : "LayoutSwitch · \(model.status.title) · \(model.shortcutSummary)"
         if button.toolTip != toolTip { button.toolTip = toolTip }
     }
 

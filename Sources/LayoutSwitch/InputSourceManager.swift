@@ -103,6 +103,25 @@ final class InputSourceManager {
     }
 
     func selectNext(selectedIDs: [String]?) -> String? {
+        select(unavailableMessage: "Выберите хотя бы две доступные раскладки.") {
+            let candidates = InputSourceCycle.candidates(available: sources.map(\.id), selected: selectedIDs)
+            if candidates.count < 2 || candidates.contains(where: { !backend.isSelectable($0) }) {
+                // Recover if enabled sources changed before their notification arrived.
+                refresh()
+            }
+            return InputSourceCycle.next(available: sources.map(\.id), selected: selectedIDs, current: currentID)
+        }
+    }
+
+    func selectSource(id: String) -> String? {
+        select(unavailableMessage: "Выбранная раскладка недоступна в macOS.") {
+            if sources.contains(where: { $0.id == id }), backend.isSelectable(id) { return id }
+            refresh()
+            return sources.contains(where: { $0.id == id }) ? id : nil
+        }
+    }
+
+    private func select(unavailableMessage: String, targetID: () -> String?) -> String? {
         var timings = InputSourceSelectionTimings()
         defer { lastSelectionTimings = timings }
         let startedAt = DispatchTime.now().uptimeNanoseconds
@@ -111,18 +130,10 @@ final class InputSourceManager {
         refreshCurrent()
         let readAt = DispatchTime.now().uptimeNanoseconds
         timings.readCurrentMS = Double(readAt - startedAt) / 1_000_000
-        let candidates = InputSourceCycle.candidates(available: sources.map(\.id), selected: selectedIDs)
-        if candidates.count < 2 || candidates.contains(where: { !backend.isSelectable($0) }) {
-            // Recover if enabled sources changed before their notification arrived.
-            refresh()
-        }
-        let nextID = InputSourceCycle.next(available: sources.map(\.id), selected: selectedIDs,
-                                          current: currentID)
+        let nextID = targetID()
         let preparedAt = DispatchTime.now().uptimeNanoseconds
         timings.prepareMS = Double(preparedAt - readAt) / 1_000_000
-        guard let nextID else {
-            return "Выберите хотя бы две доступные раскладки."
-        }
+        guard let nextID else { return unavailableMessage }
         let status = backend.select(nextID)
         timings.statusCode = status
         let selectedAt = DispatchTime.now().uptimeNanoseconds

@@ -8,6 +8,37 @@ struct InputSourceManagerTests {
         InputSource(id: id, name: id, language: id, isInputMethod: false)
     }
 
+    @Test func explicitSelectionSwitchesToTheRequestedSourceOutsideTheCycle() {
+        let backend = FakeInputSourceBackend(sources: [source("en"), source("de"), source("ru")],
+                                             currentID: "en")
+        let manager = InputSourceManager(backend: backend)
+        manager.refresh()
+
+        #expect(manager.selectSource(id: "ru") == nil)
+        #expect(backend.selections == ["ru"])
+        #expect(manager.current == source("ru"))
+        #expect(backend.loadCount == 1)
+        #expect(manager.lastSelectionTimings.outcome == .confirmed)
+
+        #expect(manager.selectNext(selectedIDs: ["en", "de"]) == nil)
+        #expect(manager.current == source("en"))
+    }
+
+    @Test func explicitSelectionOfRemovedSourceDoesNotChooseAnotherLayout() {
+        let backend = FakeInputSourceBackend(sources: [source("en"), source("ru"), source("de")],
+                                             currentID: "en")
+        let manager = InputSourceManager(backend: backend)
+        manager.refresh()
+        backend.sources.removeAll { $0.id == "ru" }
+
+        #expect(manager.selectSource(id: "ru") != nil)
+        #expect(backend.selections.isEmpty)
+        #expect(manager.sources.map(\.id) == ["en", "de"])
+        #expect(manager.current == source("en"))
+        #expect(manager.lastSelectionTimings.outcome == .unavailable)
+        #expect(manager.lastSelectionTimings.statusCode == nil)
+    }
+
     @Test func repeatedSwitchesReuseTheSourceList() {
         let backend = FakeInputSourceBackend(sources: [source("en"), source("ru")], currentID: "en")
         let manager = InputSourceManager(backend: backend)

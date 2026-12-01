@@ -1,6 +1,6 @@
 cask "layoutswitch" do
-  version "1.3.0"
-  sha256 "53aa926f55222a48f194b3498f527282e52e7b530ed6e7b335dc01698ff51d6d"
+  version "1.3.1"
+  sha256 "f2426ba2f1fe9b4b03255906436b7de46bacc90e7efc38c9f08f7bdf34b923fb"
 
   url "https://github.com/lukdut/LayoutSwitch/releases/download/v#{version}/LayoutSwitch-#{version}-macos-arm64.zip"
   name "LayoutSwitch"

@@ -10,15 +10,17 @@ enum LayoutSwitchApp {
             // Read-only diagnostics: no tap, permission request, or settings changes.
             let sources = InputSourceManager()
             sources.refresh()
-            let result: [String: Any] = [
+            let secure = IsSecureEventInputEnabled()
+            var result: [String: Any] = [
                 "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
                 "appBuild": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
-                "diagnosticsVersion": 2,
+                "diagnosticsVersion": 3,
                 "inputMonitoringGranted": CGPreflightListenEventAccess(),
-                "secureInputEnabled": IsSecureEventInputEnabled(),
+                "secureInputEnabled": secure,
                 "currentSourceID": sources.currentID ?? "",
                 "sources": sources.sources.map { ["id": $0.id, "name": $0.name, "language": $0.language] },
             ]
+            if secure { result["secureInputOwner"] = SecureInputOwner.currentName() }
             if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]),
                let output = String(data: data, encoding: .utf8) { print(output) }
         } else {

@@ -4,7 +4,7 @@
 
 A small macOS menu bar app that switches keyboard layouts with **Ctrl + Shift** or any of your configured shortcuts. It runs in the background and can be built without the full Xcode app.
 
-Version 1.3.0 adds custom text expansions. For example, you can set `lgn` to expand to `my-super-long-login-name-for-a-some-site` as soon as you type the final letter.
+Version 1.3.1 restores layout shortcuts when Secure Input ends. You can also choose a layout by name from the menu bar.
 
 ## Install with Homebrew
 
@@ -30,9 +30,9 @@ brew upgrade --cask lukdut/layoutswitch/layoutswitch
 
 ## Download
 
-Download the archive, extract it, and move `LayoutSwitch.app` to `/Applications`. Version 1.3.0 requires macOS 13 or later and has a Russian interface. [Download for Apple Silicon](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.0/LayoutSwitch-1.3.0-macos-arm64.zip) · [Release notes](https://github.com/lukdut/LayoutSwitch/releases/tag/v1.3.0)
+Download the archive, extract it, and move `LayoutSwitch.app` to `/Applications`. Version 1.3.1 requires macOS 13 or later and has a Russian interface. [Download for Apple Silicon](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.1/LayoutSwitch-1.3.1-macos-arm64.zip) · [Release notes](https://github.com/lukdut/LayoutSwitch/releases/tag/v1.3.1)
 
-The prebuilt app is for **Apple Silicon (arm64)**. On an Intel Mac, build from source using the instructions below. To verify the archive, download the checksum file. [SHA256SUMS.txt](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.0/SHA256SUMS.txt)
+The prebuilt app is for **Apple Silicon (arm64)**. On an Intel Mac, build from source using the instructions below. To verify the archive, download the checksum file. [SHA256SUMS.txt](https://github.com/lukdut/LayoutSwitch/releases/download/v1.3.1/SHA256SUMS.txt)
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
@@ -57,12 +57,14 @@ The finished app is at `dist/LayoutSwitch.app`. For everyday use, move it to `/A
 
 ## First launch
 
+To switch to Russian, click LayoutSwitch’s **EN** indicator in the menu bar and choose **Russian** or **Russian – PC** (e.g. **Русская — ПК**). The checkmark shows the active layout. If Russian is missing, choose **Добавить раскладку в macOS…** and add it under **Keyboard → Text Input → Edit… → +**. Manual selection works without Input Monitoring.
+
 1. Click **Request access** (`Запросить доступ`) in the settings window.
 2. Open **System Settings → Privacy & Security → Input Monitoring** and enable **LayoutSwitch**. The **Open macOS settings** (`Открыть настройки macOS`) button takes you there. If the app is missing from the list, add the `.app` using the “+” button.
 3. If macOS asks you to quit the app, quit and reopen it. Use **Retry connection** (`Повторить подключение`) if needed.
 4. Make sure at least two input sources are selected. Press **Ctrl + Shift** and release either key in a regular text field.
 
-Layout switching needs only Input Monitoring. To set up automatic text replacement, grant the additional permission described below.
+Layout shortcuts need only Input Monitoring. To set up automatic text replacement, grant the additional permission described below.
 
 ### Text expansion
 
@@ -86,7 +88,7 @@ The ad hoc signature changes when the app is rebuilt. macOS may require permissi
 - **Multiple shortcuts.** Click **Add shortcut…** (`Добавить сочетание…`), hold your shortcut, and release all keys. Every shortcut cycles through the same selected sources. Use **Edit…** (`Изменить…`) or the trash button for individual entries. Duplicate shortcuts are rejected; at least one shortcut must remain. **Keep only Ctrl + Shift** (`Оставить только Ctrl + Shift`) resets the list. Use two to four modifiers from Ctrl, Shift, Option, and Command, or one to four modifiers with one regular key. Esc cancels recording. Moving focus away from the window also cancels it.
 - **Either side of the keyboard.** Left and right Ctrl/Shift/Option/Command keys are equivalent and can be mixed.
 - **Input source selection.** Cycle through checked input sources. The numbers on the right show their order. **All layouts** (`Все раскладки`) also includes new sources added in macOS automatically.
-- **Pause.** Use the menu bar menu or the switch in settings to pause both layout shortcuts and text expansions. The manual **Next layout** (`Следующая раскладка`) command remains available while paused.
+- **Pause.** Use the menu bar menu or the switch in settings to pause both layout shortcuts and text expansions. While paused, you can still choose any enabled layout by name or use **Next layout** (`Следующая раскладка`) to cycle through checked sources.
 - **Launch at login.** Enable **Launch at macOS login** (`Запускать при входе в macOS`) separately. The app reads its actual status from the system and offers to open system approval settings when needed.
 - **Current layout.** Shown in the menu bar and updated when you switch input sources through macOS.
 - **Saved settings.** Keyboard shortcuts, text triggers and their replacements, selected sources, and the pause state are stored in the app's UserDefaults (`local.masos.LayoutSwitch`). Settings from version 1.2.2 carry over with an empty text expansion list.
@@ -119,10 +121,10 @@ Caps Lock and Fn cannot be assigned as shortcuts. An already enabled Caps Lock d
 
 ## macOS limitations
 
-- **Secure Input.** Monitoring may be unavailable during protected input, such as Terminal's Secure Keyboard Entry. The app displays this state and resumes when it ends. Keep the standard macOS input source shortcut as a fallback.
+- **Secure Input.** LayoutSwitch pauses its shortcuts and text expansions while another app protects keyboard input. Its menu and settings show a possible owner when macOS provides one. The name can be stale. LayoutSwitch rechecks the system flag when an app quits, focus changes, or you open its menu. To switch layouts while typing, press the macOS shortcut for the previously used input source (default **Control + Space**), or choose a layout by name in the LayoutSwitch menu. To check or change the system shortcut, open **System Settings → Keyboard → Keyboard Shortcuts → Input Sources**. LayoutSwitch resumes when Secure Input ends. [Apple’s guide to switching input sources](https://support.apple.com/en-gb/guide/mac-help/-mchlp1406/mac)
 - **Complex input methods.** The app selects enabled, selectable sources, including IME modes. Finish composing Chinese or Japanese characters before switching: handling of unfinished composition depends on the input method and macOS version. This version has no special composition handling.
 - **System shortcut conflicts.** A shortcut reserved by macOS may perform a system action or never reach the app. Choose another combination when recording.
-- **Local signing.** The app in the 1.3.0 archive uses an ad hoc signature, which is also the build script’s default. For more stable trust across rebuilds, use `CODESIGN_IDENTITY="your certificate name" ./scripts/build.sh`. Rebuilding, moving the app, or changing its signature may require granting permission again. The script does not automatically perform Developer ID signing or notarization.
+- **Local signing.** The app in the 1.3.1 archive uses an ad hoc signature, which is also the build script’s default. For more stable trust across rebuilds, use `CODESIGN_IDENTITY="your certificate name" ./scripts/build.sh`. Rebuilding, moving the app, or changing its signature may require granting permission again. The script does not automatically perform Developer ID signing or notarization.
 - **One running copy.** A second process with the same bundle ID exits so that one gesture does not switch layouts twice.
 
 ## Development and verification
@@ -197,7 +199,7 @@ Text expansion compares typed characters with the configured triggers in memory.
 3. Hold the shortcut, then release any of its keys: one switch. Releasing the remaining keys must not switch again. With Alt + Shift, repeatedly press and release Shift while holding Alt, then try the reverse: each release switches layouts. Check cancellation by clicking and scrolling before releasing a key.
 4. Add two shortcuts, edit and remove entries, and try saving a duplicate. Cancel recording with Esc and by switching windows. Restart the app and check that the list persists. Check an upgrade from a single saved shortcut. Test overlapping shortcuts for double switches and alternate shortcuts while holding a shared modifier.
 5. Select two of three sources, remove one in macOS, and check that the app shows a warning without switching to an unchecked source.
-6. Test pause, sleep/wake, and Terminal's Secure Keyboard Entry. Disable secure input and check that monitoring resumes.
+6. Test pause and sleep/wake. Enable Terminal’s Secure Keyboard Entry with English active. Open the LayoutSwitch menu and check the Secure Input status and app name if available. Choose Russian by name, verify its checkmark, and type a few letters in Terminal. Switch back using the macOS input-source shortcut. Disable Secure Keyboard Entry and verify that the LayoutSwitch shortcut works again.
 7. Enable launch at login and check it in System Settings; disable it if you do not need it.
 8. Switch several times quickly, then repeat after switching with the macOS shortcut and while LayoutSwitch's menu is open. Check the `SwitchLatency` log if a switch feels slow.
 9. If a switch is missed entirely, check `Shortcut` and `Monitoring`. Retry after releasing all keys and stopping scrolling, then compare with switching during fast typing.

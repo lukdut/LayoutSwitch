@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var currentSource: InputSource?
     @Published private(set) var status = MonitorStatus.needsPermission
     @Published private(set) var hasPermission = false
+    @Published private(set) var secureInputActive = false
+    @Published private(set) var secureInputOwner: String?
     @Published private(set) var hasExpansionPermission = false
     @Published private(set) var expansionsRunning = false
     @Published private(set) var isRecording = false
@@ -45,6 +47,7 @@ final class AppModel: ObservableObject {
     var onChange: (() -> Void)?
 
     private let defaults: UserDefaults
+    private let secureInputEnabled: () -> Bool
     private let inputSources = InputSourceManager()
     private let monitor = KeyboardMonitor()
     private let recorder = ShortcutRecorder()
@@ -58,14 +61,18 @@ final class AppModel: ObservableObject {
     }
     var canSwitch: Bool { selectedIDs.count >= 2 }
     var usesAllSources: Bool { settings.selectedSourceIDs == nil }
+    var secureInputTitle: String {
+        secureInputOwner.map { "Защищённый ввод · возможный источник — \($0)" } ?? "Защищённый ввод"
+    }
     var unavailableSourceCount: Int {
         (settings.selectedSourceIDs ?? []).filter { id in !sources.contains { $0.id == id } }.count
     }
     var loginEnabled: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
     var shortcutSummary: String { settings.shortcuts.map(\.displayName).joined(separator: " / ") }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, secureInputEnabled: @escaping () -> Bool = IsSecureEventInputEnabled) {
         self.defaults = defaults
+        self.secureInputEnabled = secureInputEnabled
         let settings = defaults.data(forKey: "settings")
             .flatMap { try? JSONDecoder().decode(SavedSettings.self, from: $0) } ?? SavedSettings()
         self.settings = settings
@@ -111,7 +118,14 @@ final class AppModel: ObservableObject {
         }
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { [weak self] in
-            self?.monitor.frontmostApplicationChanged()
+            guard let self else { return }
+            let wasRunning = self.monitor.isRunning
+            self.reconcileMonitoring()
+            // A newly started tap already prepared the frontmost application.
+            if wasRunning { self.monitor.frontmostApplicationChanged() }
+        }
+        observe(workspace, NSWorkspace.didTerminateApplicationNotification) { [weak self] in
+            self?.reconcileMonitoring()
         }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observe(workspace, name) { [weak self] in
@@ -223,9 +237,16 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    func switchLayout() -> LayoutSwitchTimings? {
-        guard !isRecording, !IsSecureEventInputEnabled() else { return nil }
-        let error = inputSources.selectNext(selectedIDs: settings.selectedSourceIDs)
+    func switchLayout(to sourceID: String? = nil) -> LayoutSwitchTimings? {
+        guard !isRecording else { return nil }
+        // KeyboardMonitor checks Secure Input before dispatching a shortcut.
+        // Manual menu selection uses only the macOS input-source API.
+        let error: String?
+        if let sourceID {
+            error = inputSources.selectSource(id: sourceID)
+        } else {
+            error = inputSources.selectNext(selectedIDs: settings.selectedSourceIDs)
+        }
         let publishStartedAt = DispatchTime.now().uptimeNanoseconds
         if errorMessage != error { errorMessage = error }
         publishInputSources()
@@ -288,9 +309,17 @@ final class AppModel: ObservableObject {
         onChange?()
     }
 
-    private func reconcileMonitoring() {
+    func reconcileMonitoring() {
         let permission = CGPreflightListenEventAccess()
         if hasPermission != permission { hasPermission = permission }
+        let secure = secureInputEnabled()
+        let owner = secure && sessionAvailable ? SecureInputOwner.currentName() : nil
+        let secureInfoChanged = secureInputActive != secure || secureInputOwner != owner
+        if secureInputActive != secure {
+            secureInputActive = secure
+            Self.monitoringLog.notice("Secure Input enabled: \(secure, privacy: .public)")
+        }
+        if secureInputOwner != owner { secureInputOwner = owner }
         let expansionPermission = !settings.textExpansions.isEmpty && AXIsProcessTrusted()
         if hasExpansionPermission != expansionPermission {
             hasExpansionPermission = expansionPermission
@@ -303,13 +332,15 @@ final class AppModel: ObservableObject {
         else if isRecording { next = .recording }
         else if !settings.enabled { next = .paused }
         else if !permission { next = .needsPermission }
-        else if IsSecureEventInputEnabled() { next = .secureInput }
+        else if secure { next = .secureInput }
         else if monitor.isRunning || monitor.start(shortcuts: settings.shortcuts,
                 expansions: expansionPermission ? settings.textExpansions : []) { next = .running }
         else { next = .failed }
         if next != .running { monitor.stop() }
         if expansionsRunning != monitor.expansionsRunning { expansionsRunning = monitor.expansionsRunning }
-        if status != next { status = next; onChange?() }
+        let statusChanged = status != next
+        if statusChanged { status = next }
+        if statusChanged || secureInfoChanged { onChange?() }
         if lastLoggedStatus != next {
             lastLoggedStatus = next
             Self.monitoringLog.notice("Monitoring status: \(String(describing: next), privacy: .public)")
